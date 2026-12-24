@@ -73,6 +73,8 @@ function WalletsPage() {
                 txRows.map((t) => ({
                   contractor: name(t.contractorId),
                   amount: t.amount,
+                  base: t.base ?? "",
+                  gst: t.tax ?? "",
                   funding: t.funding,
                   income: t.countsAsIncome ? "yes" : "no",
                   kind: t.kind,
@@ -192,6 +194,19 @@ function WalletsPage() {
               cell: (r) => (
                 <span className={r.amount < 0 ? "text-destructive" : ""}>{inr(r.amount)}</span>
               ),
+            },
+            {
+              key: "g",
+              header: "Base + GST",
+              className: "num text-right",
+              cell: (r) =>
+                r.base ? (
+                  <span className="text-xs">
+                    {inr(r.base)} + {r.taxLabel ?? "GST"} {inr(r.tax ?? 0)}
+                  </span>
+                ) : (
+                  "—"
+                ),
             },
             { key: "fund", header: "Funding", cell: (r) => <StatusBadge status={r.funding} /> },
             {

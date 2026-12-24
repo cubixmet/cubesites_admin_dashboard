@@ -16,6 +16,32 @@ export function staffCharge(enabledNonOwnerStaff: number, p: PricingVersion) {
   return { billable, amount: round2(billable * p.staffRate) };
 }
 
+/** Headcount that competes for the free users: the owner counts on wallet versions. */
+export const usersInScope = (enabledNonOwner: number, p: PricingVersion) =>
+  enabledNonOwner + (p.ownerCountsAsUser ? 1 : 0);
+
+/** The version a contractor is billed on: their pin, else the one effective on `isoDate`. */
+export function pricingForContractor(
+  versions: PricingVersion[],
+  contractor: { pricingVersionId?: string } | undefined,
+  isoDate: string,
+) {
+  return (
+    versions.find((v) => v.id === contractor?.pricingVersionId) ?? pricingAt(versions, isoDate)
+  );
+}
+
+/** Wording for a version, e.g. "Free forever: 2 sites · 1 user · 100 MB". */
+export function describeVersion(p: PricingVersion) {
+  const mb = (n: number) => (n >= 1024 && n % 1024 === 0 ? `${n / 1024} GB` : `${n} MB`);
+  return {
+    free: `Free forever: ${p.freeSites} sites · ${p.freeStaff} user${p.freeStaff === 1 ? "" : "s"} · ${mb(p.storageFreeMb)}`,
+    site: `₹${p.siteRate} per extra site / month`,
+    user: `₹${p.staffRate} per extra user / month`,
+    storage: `₹${p.storageBlockRate} per extra ${p.storageBlockMb === 1024 ? "GB" : mb(p.storageBlockMb)} / month`,
+  };
+}
+
 export function averageStorageMb(snaps: Pick<StorageSnapshot, "mb">[]) {
   const vals = snaps.map((s) => s.mb).filter((v): v is number => v !== null);
   if (!vals.length) return { average: 0, measured: 0, missing: snaps.length };
@@ -74,7 +100,8 @@ export interface BillInput {
 
 export function buildLines(input: BillInput, p: PricingVersion): InvoiceLine[] {
   const s = siteCharge(input.activeSites, p);
-  const st = staffCharge(input.enabledNonOwnerStaff, p);
+  const users = usersInScope(input.enabledNonOwnerStaff, p);
+  const st = staffCharge(users, p);
   const sg = storageCharge(input.averageMb, p);
   const lines: InvoiceLine[] = [
     {
@@ -86,14 +113,16 @@ export function buildLines(input: BillInput, p: PricingVersion): InvoiceLine[] {
     },
     {
       type: "staff",
-      description: `Additional staff (${input.enabledNonOwnerStaff}, first ${p.freeStaff} free)`,
+      description: p.ownerCountsAsUser
+        ? `Extra users (${users} incl. owner, first ${p.freeStaff} free)`
+        : `Additional staff (${input.enabledNonOwnerStaff}, first ${p.freeStaff} free)`,
       qty: st.billable,
       unitPrice: p.staffRate,
       amount: st.amount,
     },
     {
       type: "storage",
-      description: `Storage avg ${input.averageMb} MB (first ${p.storageFreeMb} MB free)`,
+      description: `Storage avg ${input.averageMb} MB (first ${p.storageFreeMb} MB free, per started ${p.storageBlockMb === 1024 ? "GB" : `${p.storageBlockMb} MB`})`,
       qty: sg.blocks,
       unitPrice: p.storageBlockRate,
       amount: sg.amount,

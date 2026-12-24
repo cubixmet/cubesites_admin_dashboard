@@ -132,7 +132,27 @@ export function createSeed(): DataState {
       billingDays: 30,
       createdBy: "system@cubesites.in",
       createdAt: "2025-03-20T10:00:00+05:30",
-      note: "Launch pricing (confirmed rules)",
+      note: "Launch pricing (legacy)",
+      workspaceCount: 0,
+    },
+    {
+      id: "pv-2",
+      effectiveFrom: DEMO_TODAY,
+      siteRate: 149,
+      freeSites: 2,
+      staffRate: 29,
+      freeStaff: 1,
+      ownerCountsAsUser: true,
+      walletBilling: true,
+      minRecharge: 199,
+      storageFreeMb: 100,
+      storageBlockMb: 1024,
+      storageBlockRate: 19,
+      billingDays: 30,
+      createdBy: "system@cubesites.in",
+      createdAt: "2026-10-28T10:00:00+05:30",
+      note: "Free forever + pay as you grow (2026)",
+      workspaceCount: 0,
     },
   ];
   const taxRules: TaxRule[] = [
@@ -184,6 +204,8 @@ export function createSeed(): DataState {
         r() > 0.3 ? `32${String.fromCharCode(65 + i)}ABCD${int(1000, 9999)}E1Z${i % 9}` : undefined,
       registeredAt: reg,
       status,
+      // Existing workspaces stay on the launch version until a Super Admin switches them.
+      pricingVersionId: "pv-1",
       lastActivityAt: at(
         status === "active" ? addDays(DEMO_TODAY, -int(0, 4)) : addDays(DEMO_TODAY, -int(20, 70)),
       ),

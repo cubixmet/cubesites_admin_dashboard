@@ -12,6 +12,7 @@ import type {
   WalletFunding,
 } from "./types";
 import { getSession } from "./auth";
+import { pricingForContractor } from "./billing";
 import { apiEnabled, apiFetch } from "./api";
 import { hydrateAdminFromApi } from "./sync";
 
@@ -94,6 +95,17 @@ export async function hydrateAdminStore(): Promise<void> {
     hydrating = null;
   });
   return hydrating;
+}
+
+/** Minimum paid recharge (₹) for the pricing version this contractor is billed on. */
+export function minRechargeFor(s: DataState, contractorId: string): number {
+  return (
+    pricingForContractor(
+      s.pricing,
+      s.contractors.find((c) => c.id === contractorId),
+      new Date().toISOString().slice(0, 10),
+    ).minRecharge ?? 0
+  );
 }
 
 export const actions = {
@@ -221,6 +233,9 @@ export const actions = {
           storageBlockMB: v.storageBlockMb,
           storageBlockPrice: Math.round(v.storageBlockRate * 100),
           daysPerMonth: v.billingDays,
+          ownerCountsAsUser: v.ownerCountsAsUser ?? true,
+          walletBilling: v.walletBilling ?? true,
+          minRechargePaise: Math.round((v.minRecharge ?? 0) * 100),
         },
       });
       await hydrateAdminStore();
@@ -235,6 +250,37 @@ export const actions = {
           target: `Effective ${v.effectiveFrom}`,
           after: `Site ₹${v.siteRate}, Staff ₹${v.staffRate}, Storage ₹${v.storageBlockRate}/${v.storageBlockMb}MB`,
           reason: v.note,
+        },
+      ),
+    );
+  },
+  /** One action: move a workspace onto another pricing version. Never automatic. */
+  async switchPricingVersion(contractorId: string, versionId: string) {
+    const target = state.pricing.find((p) => p.id === versionId);
+    if (!target) throw new Error("Choose a valid pricing version.");
+    if (apiEnabled) {
+      await apiFetch(`/api/admin/contractors/${contractorId}/pricing-version/`, {
+        method: "POST",
+        json: { pricingVersionId: versionId },
+      });
+      await hydrateAdminStore();
+      return;
+    }
+    const before = state.contractors.find((c) => c.id === contractorId)?.pricingVersionId;
+    commit(
+      withAudit(
+        {
+          ...state,
+          contractors: state.contractors.map((c) =>
+            c.id === contractorId ? { ...c, pricingVersionId: versionId } : c,
+          ),
+        },
+        {
+          action: "pricing.switch_workspace",
+          contractorId,
+          target: cname(contractorId),
+          before: state.pricing.find((p) => p.id === before)?.note ?? "—",
+          after: target.note,
         },
       ),
     );
@@ -467,6 +513,10 @@ export const actions = {
   ) {
     if (!(amountInr > 0)) throw new Error("Enter a positive amount.");
     if (funding !== "free" && funding !== "paid") throw new Error("Choose free or paid.");
+    const min = minRechargeFor(state, contractorId);
+    if (funding === "paid" && min > 0 && amountInr < min) {
+      throw new Error(`Minimum recharge is ₹${min}. Please enter ₹${min} or more.`);
+    }
     if (apiEnabled) {
       await apiFetch(`/api/admin/contractors/${contractorId}/wallet/`, {
         method: "POST",

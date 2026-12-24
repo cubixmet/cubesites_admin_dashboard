@@ -3,7 +3,7 @@ import {
   averageStorageMb,
   buildLines,
   computeTax,
-  pricingAt,
+  pricingForContractor,
   storageCharge,
   taxRuleAt,
 } from "./billing";
@@ -28,7 +28,11 @@ export function contractorUsage(s: DataState, cid: string) {
 
 export function currentBill(s: DataState, cid: string) {
   const u = contractorUsage(s, cid);
-  const pv = pricingAt(s.pricing, CURRENT_PERIOD.start);
+  const pv = pricingForContractor(
+    s.pricing,
+    s.contractors.find((c) => c.id === cid),
+    CURRENT_PERIOD.start,
+  );
   const reactivations = u.sites
     .filter(
       (x) => x.status === "active" && x.reactivatedAt && x.reactivatedAt >= CURRENT_PERIOD.start,

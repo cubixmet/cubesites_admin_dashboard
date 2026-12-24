@@ -67,8 +67,8 @@ function mapInvoiceLines(lines: unknown): InvoiceLine[] {
   if (!Array.isArray(lines)) return [];
   return lines.map((l) => {
     const row = l as AnyRec;
-    const amountPaise = num(row.amountPaise ?? row.amount_paise ?? row.amount);
-    const amount = amountPaise > 1000 ? paiseToInr(amountPaise) : num(row.amount);
+    const paise = row.amountPaise ?? row.amount_paise;
+    const amount = paise != null ? paiseToInr(paise) : num(row.amount);
     return {
       type: (str(row.type, "site") as InvoiceLine["type"]) || "site",
       description: str(row.description ?? row.label ?? row.detail, "Line"),
@@ -94,6 +94,7 @@ function mapContractor(w: AnyRec): Contractor {
       ? status
       : "active") as Contractor["status"],
     lastActivityAt: str(w.last_activity_at ?? w.lastActivityAt, new Date().toISOString()),
+    pricingVersionId: w.pricingVersionId ? str(w.pricingVersionId) : undefined,
   };
 }
 
@@ -208,13 +209,17 @@ export async function hydrateAdminFromApi(): Promise<DataState> {
     id: str(p.id),
     effectiveFrom: str(p.effectiveFrom),
     siteRate: paiseToInr(p.sitePerMonth),
-    freeSites: num(p.freeSites, 3),
+    freeSites: num(p.freeSites, 2),
     staffRate: paiseToInr(p.staffPerMonth),
     freeStaff: num(p.freeStaff, 1),
-    storageFreeMb: num(p.freeStorageMB, 250),
-    storageBlockMb: num(p.storageBlockMB, 250),
+    storageFreeMb: num(p.freeStorageMB, 100),
+    storageBlockMb: num(p.storageBlockMB, 1024),
     storageBlockRate: paiseToInr(p.storageBlockPrice),
     billingDays: num(p.daysPerMonth, 30),
+    ownerCountsAsUser: Boolean(p.ownerCountsAsUser),
+    walletBilling: Boolean(p.walletBilling),
+    minRecharge: paiseToInr(p.minRechargePaise),
+    workspaceCount: num(p.workspaceCount),
     createdBy: "platform",
     createdAt: str(p.effectiveFrom),
     note: str(p.label, "Pricing"),
@@ -424,6 +429,9 @@ export async function hydrateAdminFromApi(): Promise<DataState> {
     reference: str(t.reference),
     balanceAfter: paiseToInr(t.balanceAfterPaise),
     countsAsIncome: Boolean(t.countsAsIncome),
+    base: num(t.basePaise) ? paiseToInr(t.basePaise) : undefined,
+    tax: num(t.taxPaise) ? paiseToInr(t.taxPaise) : undefined,
+    taxLabel: str(t.taxLabel) || undefined,
     createdBy: str(t.createdBy),
     createdAt: str(t.createdAt),
   }));
@@ -439,13 +447,16 @@ export async function hydrateAdminFromApi(): Promise<DataState> {
           {
             id: "pv-default",
             effectiveFrom: "2026-01-01",
-            siteRate: 109,
-            freeSites: 3,
+            siteRate: 149,
+            freeSites: 2,
             staffRate: 29,
             freeStaff: 1,
-            storageFreeMb: 250,
-            storageBlockMb: 250,
-            storageBlockRate: 5,
+            ownerCountsAsUser: true,
+            walletBilling: true,
+            minRecharge: 199,
+            storageFreeMb: 100,
+            storageBlockMb: 1024,
+            storageBlockRate: 19,
             billingDays: 30,
             createdBy: "system",
             createdAt: "2026-01-01",

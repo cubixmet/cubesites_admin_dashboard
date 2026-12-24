@@ -23,7 +23,7 @@ import {
 import { BillBreakdown } from "@/components/admin/billing-views";
 import { actions, useData } from "@/lib/store";
 import { currentBill } from "@/lib/selectors";
-import { pricingAt } from "@/lib/billing";
+import { describeVersion, pricingAt, pricingForContractor } from "@/lib/billing";
 import { fmtDate, inr } from "@/lib/format";
 import { CURRENT_PERIOD, DEMO_TODAY } from "@/lib/mock/seed";
 import type { PricingVersion } from "@/lib/types";
@@ -56,11 +56,15 @@ function Subs() {
   const active = pricingAt(s.pricing, DEMO_TODAY);
   const rows = useMemo(
     () =>
-      s.subscriptions.map((sub) => ({
-        sub,
-        c: s.contractors.find((c) => c.id === sub.contractorId)!,
-        bill: currentBill(s, sub.contractorId),
-      })),
+      s.subscriptions.map((sub) => {
+        const c = s.contractors.find((c) => c.id === sub.contractorId)!;
+        return {
+          sub,
+          c,
+          bill: currentBill(s, sub.contractorId),
+          version: pricingForContractor(s.pricing, c, DEMO_TODAY),
+        };
+      }),
     [s],
   );
   const filtered = rows.filter(
@@ -78,15 +82,17 @@ function Subs() {
         actions={
           <Button size="sm" onClick={() => setNewOpen(true)}>
             <Plus className="h-4 w-4" />
-            Schedule pricing version
+            New pricing version
           </Button>
         }
       />
 
       <Panel title="Pricing versions" className="mb-4">
         <p className="mb-2 text-xs text-muted-foreground">
-          Historical versions are read-only. Changes are new effective-dated versions recorded in
-          the audit log.
+          Versions are never edited in place — a change is a NEW version, so old invoices stay
+          correct. Creating a version does not move anyone: new signups get the newest version;
+          existing workspaces are switched one by one from the contractor page. All prices exclude
+          GST (added from the tax rules).
         </p>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -94,13 +100,13 @@ function Subs() {
               <tr>
                 {[
                   "Effective from",
-                  "Site / month",
-                  "Free sites",
-                  "Staff / month",
-                  "Free staff",
+                  "Version",
+                  "Free tier",
+                  "Extra site",
+                  "Extra user",
                   "Storage",
-                  "Created by",
-                  "Note",
+                  "Billing",
+                  "Workspaces",
                   "",
                 ].map((h) => (
                   <th key={h} className="px-2 py-1 text-left font-medium">
@@ -115,16 +121,29 @@ function Subs() {
                 .map((p) => (
                   <tr key={p.id} className="border-t">
                     <td className="px-2 py-1.5">{fmtDate(p.effectiveFrom)}</td>
-                    <td className="num px-2">{inr(p.siteRate)}</td>
-                    <td className="num px-2">{p.freeSites}</td>
-                    <td className="num px-2">{inr(p.staffRate)}</td>
-                    <td className="num px-2">{p.freeStaff} (owner excluded)</td>
+                    <td className="px-2 text-xs font-medium">{p.note}</td>
                     <td className="px-2 text-xs">
-                      {p.storageFreeMb} MB free, {inr(p.storageBlockRate)} per started{" "}
-                      {p.storageBlockMb} MB
+                      {p.freeSites} sites · {p.freeStaff} user{p.freeStaff === 1 ? "" : "s"}
+                      {p.ownerCountsAsUser ? " (owner counts)" : " (owner excluded)"} ·{" "}
+                      {describeVersion(p).free.split(" · ").pop()}
                     </td>
-                    <td className="px-2 text-xs">{p.createdBy}</td>
-                    <td className="px-2 text-xs">{p.note}</td>
+                    <td className="num px-2">{inr(p.siteRate)}/mo</td>
+                    <td className="num px-2">{inr(p.staffRate)}/mo</td>
+                    <td className="px-2 text-xs">
+                      {inr(p.storageBlockRate)} per started{" "}
+                      {p.storageBlockMb === 1024 ? "GB" : `${p.storageBlockMb} MB`}
+                    </td>
+                    <td className="px-2 text-xs">
+                      {p.walletBilling
+                        ? `Wallet · by active days · min recharge ₹${p.minRecharge ?? 0}`
+                        : "Invoice · count-based"}
+                    </td>
+                    <td className="num px-2">
+                      {
+                        s.contractors.filter((c) => (c.pricingVersionId ?? active.id) === p.id)
+                          .length
+                      }
+                    </td>
                     <td className="px-2">
                       {p.id === active.id ? (
                         <StatusBadge status="active" text="Current" />
@@ -159,6 +178,11 @@ function Subs() {
             header: "Contractor",
             sort: (r) => r.c.name,
             cell: (r) => <span className="font-medium">{r.c.name}</span>,
+          },
+          {
+            key: "v",
+            header: "Pricing version",
+            cell: (r) => <span className="text-xs">{r.version.note}</span>,
           },
           {
             key: "p",
@@ -229,9 +253,13 @@ function Subs() {
                 Free allowance used:{" "}
                 {Math.min(sel.bill.usage.activeSites, sel.bill.pricing.freeSites)}/
                 {sel.bill.pricing.freeSites} sites ·{" "}
-                {Math.min(sel.bill.usage.enabledStaff, sel.bill.pricing.freeStaff)}/
-                {sel.bill.pricing.freeStaff} staff ·{" "}
-                {Math.min(sel.bill.usage.avg.average, 250).toFixed(1)}/250 MB storage
+                {Math.min(
+                  sel.bill.usage.enabledStaff + (sel.bill.pricing.ownerCountsAsUser ? 1 : 0),
+                  sel.bill.pricing.freeStaff,
+                )}
+                /{sel.bill.pricing.freeStaff} users ·{" "}
+                {Math.min(sel.bill.usage.avg.average, sel.bill.pricing.storageFreeMb).toFixed(1)}/
+                {sel.bill.pricing.storageFreeMb} MB storage
               </div>
               <BillBreakdown bill={sel.bill} />
               {sel.bill.reactivations.map((r) => (
@@ -284,6 +312,7 @@ function NewPricing({
     storageFreeMb: base.storageFreeMb,
     storageBlockMb: base.storageBlockMb,
     storageBlockRate: base.storageBlockRate,
+    minRecharge: base.minRecharge ?? 0,
     note: "",
   });
   const err = !f.effectiveFrom
@@ -310,10 +339,11 @@ function NewPricing({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Schedule a new pricing version</DialogTitle>
+          <DialogTitle>New pricing version</DialogTitle>
           <DialogDescription>
             Creates a new effective-dated version. Existing versions and issued invoices are
-            unchanged.
+            unchanged, and no workspace is moved automatically — switch workspaces from their
+            contractor page.
           </DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-3">
@@ -328,10 +358,11 @@ function NewPricing({
           {field("siteRate", "Site rate (₹/month)")}
           {field("freeSites", "Free sites")}
           {field("staffRate", "Staff rate (₹/month)")}
-          {field("freeStaff", "Free additional staff")}
+          {field("freeStaff", "Free users (owner counts as one)")}
           {field("storageFreeMb", "Free storage (MB)")}
           {field("storageBlockMb", "Block size (MB)")}
-          {field("storageBlockRate", "Block rate (₹)")}
+          {field("storageBlockRate", "Block rate (₹) — 1024 MB block = per started GB")}
+          {field("minRecharge", "Minimum paid wallet recharge (₹)")}
           <div className="col-span-2 space-y-1">
             <Label className="text-xs">Reason / note</Label>
             <Input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
@@ -345,12 +376,21 @@ function NewPricing({
           <Button
             disabled={!!err}
             onClick={() => {
-              actions.addPricingVersion({ ...f, billingDays: 30 });
-              toast.success("Pricing version scheduled and logged");
-              onOpenChange(false);
+              actions
+                .addPricingVersion({
+                  ...f,
+                  billingDays: 30,
+                  ownerCountsAsUser: base.ownerCountsAsUser ?? true,
+                  walletBilling: base.walletBilling ?? true,
+                })
+                .then(() => {
+                  toast.success("Pricing version created — no workspace was moved");
+                  onOpenChange(false);
+                })
+                .catch((e: Error) => toast.error(e.message || "Could not create version"));
             }}
           >
-            Schedule version
+            Create version
           </Button>
         </DialogFooter>
       </DialogContent>

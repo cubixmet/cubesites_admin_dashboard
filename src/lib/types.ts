@@ -13,6 +13,8 @@ export interface Contractor {
   registeredAt: string;
   status: ContractorStatus;
   lastActivityAt: string;
+  /** Pricing version this workspace is billed on (switched one workspace at a time). */
+  pricingVersionId?: string;
 }
 
 export type SiteStatus = "active" | "inactive" | "archived";
@@ -62,6 +64,14 @@ export interface PricingVersion {
   storageBlockMb: number;
   storageBlockRate: number;
   billingDays: number;
+  /** Owner counts toward the free users (free = owner alone). Legacy versions: false. */
+  ownerCountsAsUser?: boolean;
+  /** Active-day charges debited from the wallet, min recharge, read-only gate. Legacy: false. */
+  walletBilling?: boolean;
+  /** Minimum paid wallet recharge in ₹ (0 = none). */
+  minRecharge?: number;
+  /** Workspaces currently billed on this version. */
+  workspaceCount?: number;
   createdBy: string;
   createdAt: string;
   note: string;
@@ -241,6 +251,10 @@ export interface WalletTransaction {
   reference: string;
   balanceAfter: number;
   countsAsIncome: boolean;
+  /** Charges: base + GST = |amount|. */
+  base?: number;
+  tax?: number;
+  taxLabel?: string;
   createdBy: string;
   createdAt: string;
 }

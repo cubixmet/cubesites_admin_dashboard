@@ -16,8 +16,10 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DataTable, KV, Panel, ReasonDialog, Stat, StatusBadge } from "@/components/admin/kit";
 import { BillBreakdown } from "@/components/admin/billing-views";
-import { actions, useData } from "@/lib/store";
+import { actions, minRechargeFor, useData } from "@/lib/store";
+import { describeVersion, pricingForContractor } from "@/lib/billing";
 import { currentBill, retentionDeadline } from "@/lib/selectors";
+import { DEMO_TODAY } from "@/lib/mock/seed";
 import { fmtDate, fmtDateTime, inr, label, mb } from "@/lib/format";
 import { exportInvoicePdf } from "@/lib/exporters";
 import type { WalletFunding } from "@/lib/types";
@@ -50,6 +52,8 @@ function Detail() {
   const [note, setNote] = useState("");
   const [reference, setReference] = useState("");
   const [recharging, setRecharging] = useState(false);
+  const [switchTo, setSwitchTo] = useState("");
+  const [switchOpen, setSwitchOpen] = useState(false);
   if (!c)
     return (
       <div className="p-8 text-center text-sm text-muted-foreground">
@@ -76,11 +80,23 @@ function Detail() {
   };
   const walletTx = (s.walletTransactions || []).filter((x) => x.contractorId === id);
   const suspend = c.status !== "suspended";
+  const version = pricingForContractor(s.pricing, c, DEMO_TODAY);
+  const otherVersions = s.pricing.filter((v) => v.id !== version.id);
+  const target = s.pricing.find((v) => v.id === switchTo) ?? otherVersions[0];
+  const minRecharge = minRechargeFor(s, id);
+  const rechargeErr =
+    funding === "paid" && minRecharge > 0 && Number(amount) > 0 && Number(amount) < minRecharge
+      ? `Minimum recharge is ₹${minRecharge}. Please enter ₹${minRecharge} or more.`
+      : "";
 
   const submitRecharge = async () => {
     const amt = Number(amount);
     if (!(amt > 0)) {
       toast.error("Enter a positive amount in ₹");
+      return;
+    }
+    if (rechargeErr) {
+      toast.error(rechargeErr);
       return;
     }
     setRecharging(true);
@@ -143,6 +159,27 @@ function Detail() {
         }}
       />
 
+      <ReasonDialog
+        open={switchOpen}
+        onOpenChange={setSwitchOpen}
+        title={`Switch ${c.name} to “${target?.note ?? ""}”?`}
+        description={
+          target
+            ? `${describeVersion(target).free}. ${describeVersion(target).site}, ${describeVersion(target).user}, ${describeVersion(target).storage}. Takes effect today; past invoices are unchanged.`
+            : ""
+        }
+        confirmLabel="Switch pricing version"
+        onConfirm={async () => {
+          if (!target) return;
+          try {
+            await actions.switchPricingVersion(id, target.id);
+            toast.success(`Switched to ${target.note}`);
+          } catch (e) {
+            toast.error((e as Error).message || "Could not switch");
+          }
+        }}
+      />
+
       <Dialog open={rechargeOpen} onOpenChange={setRechargeOpen}>
         <DialogContent>
           <DialogHeader>
@@ -164,6 +201,16 @@ function Detail() {
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
               />
+              {rechargeErr && (
+                <p className="mt-1.5 text-xs font-medium text-destructive" role="alert">
+                  {rechargeErr}
+                </p>
+              )}
+              {funding === "paid" && minRecharge > 0 && !rechargeErr && (
+                <p className="mt-1.5 text-xs text-muted-foreground">
+                  Minimum paid recharge on this plan: ₹{minRecharge}.
+                </p>
+              )}
             </div>
             <div>
               <Label htmlFor="funding">Funding</Label>
@@ -206,7 +253,7 @@ function Detail() {
             <Button variant="outline" onClick={() => setRechargeOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={submitRecharge} disabled={recharging}>
+            <Button onClick={submitRecharge} disabled={recharging || !!rechargeErr}>
               {recharging ? "Saving…" : "Add credit"}
             </Button>
           </DialogFooter>
@@ -263,6 +310,44 @@ function Detail() {
                 ["Open invoices", invoices.filter((i) => i.status !== "paid").length],
               ]}
             />
+          </Panel>
+          <Panel title="Pricing version">
+            <p className="text-sm font-medium">{version.note}</p>
+            <ul className="mt-1 text-xs text-muted-foreground">
+              <li>{describeVersion(version).free}</li>
+              <li>
+                {describeVersion(version).site} · {describeVersion(version).user} ·{" "}
+                {describeVersion(version).storage}
+              </li>
+              <li>
+                Prices + GST
+                {version.walletBilling ? " · charged by active days from the wallet" : ""}
+                {version.minRecharge ? ` · minimum recharge ₹${version.minRecharge}` : ""}
+              </li>
+            </ul>
+            {otherVersions.length > 0 && (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Pricing version to switch to"
+                  className="h-9 rounded-md border bg-card px-2 text-sm"
+                  value={target?.id ?? ""}
+                  onChange={(e) => setSwitchTo(e.target.value)}
+                >
+                  {otherVersions.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.note}
+                    </option>
+                  ))}
+                </select>
+                <Button size="sm" variant="outline" onClick={() => setSwitchOpen(true)}>
+                  Switch this workspace
+                </Button>
+              </div>
+            )}
+            <p className="mt-2 text-xs text-muted-foreground">
+              Workspaces never move automatically. Switching takes effect today; invoices already
+              issued keep the prices they were issued on.
+            </p>
           </Panel>
         </TabsContent>
 
@@ -370,6 +455,19 @@ function Detail() {
                 cell: (r) => (
                   <span className={r.amount < 0 ? "text-destructive" : ""}>{inr(r.amount)}</span>
                 ),
+              },
+              {
+                key: "g",
+                header: "Base + GST",
+                className: "num text-right",
+                cell: (r) =>
+                  r.base ? (
+                    <span className="text-xs">
+                      {inr(r.base)} + {r.taxLabel ?? "GST"} {inr(r.tax ?? 0)}
+                    </span>
+                  ) : (
+                    "—"
+                  ),
               },
               { key: "f", header: "Funding", cell: (r) => <StatusBadge status={r.funding} /> },
               { key: "i", header: "Income", cell: (r) => (r.countsAsIncome ? "Yes" : "—") },

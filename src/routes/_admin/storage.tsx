@@ -103,7 +103,7 @@ function Storage() {
         <Stat
           label="Free allowance"
           value={`${p?.storageFreeMb ?? 250} MB`}
-          hint={`then ${inr(p?.storageBlockRate ?? 5)} per started ${p?.storageBlockMb ?? 250} MB`}
+          hint={`then ${inr(p?.storageBlockRate ?? 19)} per started ${p?.storageBlockMb === 1024 ? "GB" : `${p?.storageBlockMb ?? 1024} MB`}`}
         />
         <Stat
           label="Missing measurements"
